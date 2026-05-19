@@ -1,0 +1,20 @@
+[project]
+name = "eag-session6"
+version = "0.1.0"
+description = "Session 6 - Agentic Architecture (EAG V3)"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.0",
+    "httpx>=0.27",
+    "mcp>=1.0",
+    "python-dotenv>=1.0",
+    "tavily-python>=0.3",
+    "tzdata>=2024.1",   # required on Windows for zoneinfo (IANA timezone database)
+    # ddgs and crawl4ai both depend on lxml which has no CPython 3.14 wheel.
+    # Install them manually after the venv is created if you need web_search
+    # or fetch_url tools in mcp_server.py:
+    #   uv pip install "ddgs" "crawl4ai"
+    # (or switch to Python 3.12/3.13 where prebuilt lxml wheels exist)
+]
+
+[tool.uv]
