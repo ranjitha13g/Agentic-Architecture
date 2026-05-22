@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -122,40 +123,62 @@ def _ddg_search(query: str, max_results: int) -> list[dict]:
     ]
 
 
-async def _crawl4ai_fetch(url: str) -> dict:
-    from crawl4ai import AsyncWebCrawler
+_CRAWL4AI_SCRIPT = """\
+import asyncio, json, sys
+from crawl4ai import AsyncWebCrawler
 
-    # crawl4ai uses Rich which writes via its own captured stdout reference, so
-    # contextlib.redirect_stdout doesn't catch it. Redirect at the file-descriptor
-    # level — crawl4ai's banner / [FETCH] / [SCRAPE] markers would otherwise
-    # corrupt the MCP stdio JSON-RPC stream.
-    saved_fd = os.dup(1)
-    os.dup2(2, 1)
-    try:
-        async with AsyncWebCrawler(verbose=False) as crawler:
-            r = await crawler.arun(url=url)
-    finally:
-        os.dup2(saved_fd, 1)
-        os.close(saved_fd)
-    # r.markdown is a str subclass (StringCompatibleMarkdown) that Pydantic
-    # serializes as {} because its real field is private. Pull the raw string
-    # out and force a plain str so FastMCP serializes correctly.
+async def _main():
+    async with AsyncWebCrawler(verbose=False) as crawler:
+        r = await crawler.arun(url=sys.argv[1])
     md = r.markdown
     raw = (
         getattr(md, "raw_markdown", None)
         or getattr(md, "fit_markdown", None)
-        or md
-        or r.cleaned_html
-        or r.html
-        or ""
+        or md or r.cleaned_html or r.html or ""
     )
     text = str(raw)
-    return {
+    sys.stdout.write(json.dumps({
         "status": int(getattr(r, "status_code", None) or 200),
         "content_type": "text/markdown",
         "length_bytes": len(text.encode("utf-8")),
         "text": text,
-    }
+    }))
+
+asyncio.run(_main())
+"""
+
+
+async def _crawl4ai_fetch(url: str, timeout: int = 20) -> dict:
+    """Run crawl4ai in a subprocess.
+
+    Subprocess isolation solves two Windows-specific problems:
+    1. Chromium child processes inherit the MCP stdio pipe as their stdout
+       (Win32 HANDLE inheritance bypasses fd-level redirects) — using a
+       subprocess.PIPE for the child's stdout prevents any Chromium output
+       from ever reaching the MCP pipe.
+    2. Playwright's browser launch blocks the asyncio event loop, preventing
+       asyncio.wait_for from firing.  asyncio.create_subprocess_exec +
+       proc.communicate() is genuinely non-blocking, so the timeout works.
+    """
+    import asyncio
+    import json as _json
+
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", _CRAWL4AI_SCRIPT, url,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        stdout_bytes, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.communicate()
+        raise RuntimeError(f"crawl4ai subprocess timed out after {timeout}s")
+
+    if proc.returncode != 0:
+        raise RuntimeError(f"crawl4ai subprocess exited with code {proc.returncode}")
+
+    return _json.loads(stdout_bytes.decode("utf-8"))
 
 
 async def _httpx_fetch(url: str, timeout: int) -> dict:
@@ -201,8 +224,8 @@ def web_search(query: str, max_results: int = 5) -> list[dict]:
 async def fetch_url(url: str, timeout: int = 20) -> dict:
     """Fetch clean text/markdown from a URL. Uses crawl4ai if available, otherwise plain httpx. Example: fetch_url("https://example.com")."""
     try:
-        return await _crawl4ai_fetch(url)
-    except ImportError:
+        return await _crawl4ai_fetch(url, timeout=timeout)
+    except Exception:
         return await _httpx_fetch(url, timeout)
 
 

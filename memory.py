@@ -143,13 +143,16 @@ def relevant(
         f"Return a JSON array of the {top_k} most relevant candidate indices "
         f"(integers), most relevant first.  Example: [2, 0, 4]"
     )
-    resp = _llm.chat(
-        prompt,
-        auto_route="memory",
-        response_format={"type": "json_object"},
-        max_tokens=64,
-        temperature=0,
-    )
+    try:
+        resp = _llm.chat(
+            prompt,
+            auto_route="memory",
+            response_format={"type": "json_object"},
+            max_tokens=64,
+            temperature=0,
+        )
+    except Exception:
+        return candidates[:top_k]
     try:
         data = json.loads(resp.get("text", "[]"))
         if isinstance(data, list):
@@ -200,19 +203,22 @@ def remember(
         "and a confidence score.\n\n"
         f"Text:\n{raw_text}"
     )
-    resp = _llm.chat(
-        prompt,
-        provider="g",
-        auto_route="memory",
-        max_tokens=512,
-        temperature=0.2,
-        response_format={
-            "type": "json_schema",
-            "schema": _CLASSIFICATION_SCHEMA,
-            "name": "MemoryClassification",
-            "strict": True,
-        },
-    )
+    try:
+        resp = _llm.chat(
+            prompt,
+            provider="g",
+            auto_route="memory",
+            max_tokens=512,
+            temperature=0.2,
+            response_format={
+                "type": "json_schema",
+                "schema": _CLASSIFICATION_SCHEMA,
+                "name": "MemoryClassification",
+                "strict": True,
+            },
+        )
+    except Exception:
+        resp = {}
 
     parsed = resp.get("parsed") or {}
     try:

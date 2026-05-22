@@ -43,7 +43,10 @@ RULES:
    tool call. Read them for information; never call the same tool again just
    because a tool_outcome entry exists."""
 
-_ATTACH_LIMIT = 60_000  # chars — keep Decision context window manageable
+# Gateway tier limits: HUGE (>8k tokens) is rejected with 503.
+# 1 token ≈ 4 chars; leave ~2k tokens headroom for system prompt + goal + history.
+# 12,000 chars ≈ 3,000 tokens → total prompt stays in the LARGE tier (→ Gemini).
+_ATTACH_LIMIT = 12_000  # chars — keep Decision context window in LARGE tier
 
 
 def _format_hits(hits: list[MemoryItem]) -> str:
@@ -114,15 +117,20 @@ def next_step(
 
     user_msg = "\n".join(user_parts)
 
-    resp = _llm.chat(
-        messages=[{"role": "user", "content": user_msg}],
-        system=DECISION_SYSTEM,
-        tools=mcp_tools,
-        tool_choice="auto",
-        auto_route="decision",
-        max_tokens=2048,
-        temperature=0.7,
-    )
+    try:
+        resp = _llm.chat(
+            messages=[{"role": "user", "content": user_msg}],
+            system=DECISION_SYSTEM,
+            tools=mcp_tools,
+            tool_choice="auto",
+            auto_route="decision",
+            max_tokens=2048,
+            temperature=0.7,
+        )
+    except Exception as exc:
+        # Gateway unavailable or context too large — return an error answer so
+        # the agent loop can continue rather than crashing the whole run.
+        return DecisionOutput(answer=f"[DECISION ERROR: {exc}]")
 
     tool_calls = resp.get("tool_calls", [])
     if tool_calls:

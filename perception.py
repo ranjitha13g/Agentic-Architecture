@@ -151,19 +151,26 @@ def observe(
         f"HISTORY:\n{history_block}"
     )
 
-    resp = _llm.chat(
-        messages=[{"role": "user", "content": user_msg}],
-        system=PERCEPTION_SYSTEM,
-        provider="g",
-        temperature=1.0,
-        max_tokens=1024,
-        response_format={
-            "type": "json_schema",
-            "schema": PERCEPTION_SCHEMA,
-            "name": "Observation",
-            "strict": True,
-        },
-    )
+    try:
+        resp = _llm.chat(
+            messages=[{"role": "user", "content": user_msg}],
+            system=PERCEPTION_SYSTEM,
+            provider="g",
+            temperature=1.0,
+            max_tokens=1024,
+            response_format={
+                "type": "json_schema",
+                "schema": PERCEPTION_SCHEMA,
+                "name": "Observation",
+                "strict": True,
+            },
+        )
+    except Exception:
+        # Gateway unavailable (502/503/rate-limit) — keep prior goals unchanged
+        # so the agent loop can continue without crashing.
+        if prior_goals:
+            return Observation(goals=prior_goals)
+        return Observation(goals=[Goal(text=query, done=False)])
 
     parsed = resp.get("parsed") or {}
     raw_goals: list[dict] = parsed.get("goals", [])
